@@ -1,0 +1,305 @@
+<title>Mini Arcade</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#0f1220;color:#e8eaf6;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  -webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;touch-action:manipulation;overscroll-behavior:none}
+#menu{min-height:100%;padding-block:28px 40px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));max-width:900px;margin:0 auto}
+h1{text-align:center;margin:8px 0 4px;font-size:clamp(30px,6vw,46px);letter-spacing:.5px}
+.sub{text-align:center;opacity:.65;margin:0 0 26px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px}
+.tile{background:#1a1f38;border:1px solid #2b3260;border-radius:16px;padding:18px;display:flex;gap:16px;align-items:center;cursor:pointer;
+  text-align:left;color:inherit;font:inherit;transition:transform .12s,background .12s}
+.tile:hover{background:#222850}.tile:active{transform:scale(.97)}
+.tile .ic{font-size:42px;line-height:1}.tile b{display:block;font-size:18px;margin-bottom:3px}.tile span{opacity:.65;font-size:14px}
+#game{position:fixed;inset:0;display:none;flex-direction:column;background:#0f1220;padding-bottom:env(safe-area-inset-bottom,0px);padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)}
+#bar{display:flex;align-items:center;gap:12px;padding:10px 12px;padding-top:calc(10px + env(safe-area-inset-top,0px));background:#151a30;border-bottom:1px solid #262c52}
+#bar button{background:#2b3260;color:#fff;border:0;border-radius:10px;padding:9px 14px;font-size:16px;cursor:pointer}
+#title{font-weight:700;white-space:nowrap}
+#score{margin-left:auto;font-variant-numeric:tabular-nums;opacity:.9;font-size:14px;text-align:right}
+#wrap{position:relative;flex:1;overflow:hidden}
+#stage{position:absolute;inset:0;touch-action:none}
+canvas{display:block;touch-action:none}
+#overlay{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(8,10,20,.62);backdrop-filter:blur(3px);z-index:5;touch-action:none}
+.card{background:#1a1f38;border:1px solid #2b3260;border-radius:18px;padding:24px 28px;text-align:center;max-width:330px;margin:16px;box-shadow:0 20px 60px rgba(0,0,0,.4)}
+.card h2{margin:0 0 8px}.card p{opacity:.8;margin:0 0 18px;line-height:1.45}
+.card button{background:linear-gradient(135deg,#5b6cff,#a55bff);color:#fff;border:0;border-radius:12px;padding:13px 30px;font-size:17px;font-weight:600;cursor:pointer}
+/* memory */
+.mem{position:absolute;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(4,1fr);gap:10px}
+.mc{perspective:700px;cursor:pointer}
+.mc .in{position:relative;width:100%;height:100%;transition:transform .35s cubic-bezier(.3,.7,.4,1);transform-style:preserve-3d}
+.mc.open .in{transform:rotateY(180deg)}
+.mc .f,.mc .b{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;border-radius:14%;display:flex;align-items:center;justify-content:center}
+.mc .b{background:linear-gradient(135deg,#5b6cff,#a55bff);box-shadow:inset 0 0 0 3px rgba(255,255,255,.15)}
+.mc .f{background:#eef0fb;transform:rotateY(180deg)}
+.mc.done .f{background:#c4f7da}
+.mc.done .in{animation:bump .3s}
+@keyframes bump{50%{transform:rotateY(180deg) scale(1.08)}}
+</style>
+<div id="menu">
+  <h1>🕹️ Mini Arcade</h1>
+  <p class="sub">Pick a game. They all work with touch, mouse, or keyboard.</p>
+  <div class="grid" id="list"></div>
+</div>
+<div id="game">
+  <div id="bar"><button id="back">‹ Menu</button><span id="title"></span><span id="score"></span></div>
+  <div id="wrap"><div id="stage"></div><div id="overlay"></div></div>
+</div>
+<script>
+"use strict";
+const $=s=>document.querySelector(s);
+const stage=$('#stage'),overlay=$('#overlay'),scoreEl=$('#score');
+const rnd=n=>Math.floor(Math.random()*n), clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const setScore=t=>scoreEl.textContent=t;
+function showOverlay(html,btn,fn){
+  overlay.innerHTML=`<div class="card">${html}<button>${btn}</button></div>`;overlay.style.display='flex';
+  overlay.querySelector('button').onclick=()=>{overlay.style.display='none';fn()};
+}
+const hideOverlay=()=>overlay.style.display='none';
+const mem={},store={get:k=>{try{return localStorage.getItem(k)}catch(_){return k in mem?mem[k]:null}},
+  set:(k,v)=>{mem[k]=String(v);try{localStorage.setItem(k,v)}catch(_){}}};
+function best(key,v,lower){const k='mg_'+key,s=store.get(k),b=s===null?null:+s;
+  if(v!=null&&(b===null||(lower?v<b:v>b))){store.set(k,v);return v}return b===null?(lower?'—':0):b}
+function rr(c,x,y,w,h,r){r=Math.min(r,w/2,h/2);c.beginPath();c.moveTo(x+r,y);c.arcTo(x+w,y,x+w,y+h,r);c.arcTo(x+w,y+h,x,y+h,r);c.arcTo(x,y+h,x,y,r);c.arcTo(x,y,x+w,y,r);c.closePath()}
+function canvas(sig){
+  const c=document.createElement('canvas');stage.appendChild(c);const o={c,ctx:c.getContext('2d'),w:0,h:0,d:1};
+  function fit(){const r=stage.getBoundingClientRect(),d=window.devicePixelRatio||1;o.w=r.width;o.h=r.height;o.d=d;
+    c.width=Math.round(r.width*d);c.height=Math.round(r.height*d);c.style.width=r.width+'px';c.style.height=r.height+'px';o.ctx.setTransform(d,0,0,d,0,0)}
+  fit();addEventListener('resize',fit,{signal:sig});return o;
+}
+// fixed-size "world" letterboxed into the canvas
+function fitW(v,W,H){const s=Math.min(v.w/W,v.h/H);return{s,ox:(v.w-W*s)/2,oy:(v.h-H*s)/2}}
+function toW(v,W,H,e){const m=fitW(v,W,H),r=v.c.getBoundingClientRect();return{x:(e.clientX-r.left-m.ox)/m.s,y:(e.clientY-r.top-m.oy)/m.s}}
+function beginW(v,W,H,bg){const{ctx,d}=v;ctx.setTransform(d,0,0,d,0,0);ctx.fillStyle='#0b0e1a';ctx.fillRect(0,0,v.w,v.h);
+  const m=fitW(v,W,H);ctx.setTransform(d*m.s,0,0,d*m.s,d*m.ox,d*m.oy);ctx.save();ctx.beginPath();ctx.rect(0,0,W,H);ctx.clip();ctx.fillStyle=bg;ctx.fillRect(0,0,W,H)}
+function loop(sig,fn){let last=performance.now();(function f(t){if(sig.aborted)return;const dt=Math.min(.05,(t-last)/1000);last=t;fn(dt);requestAnimationFrame(f)})(last)}
+const DIRK={ArrowUp:'U',ArrowDown:'D',ArrowLeft:'L',ArrowRight:'R',w:'U',s:'D',a:'L',d:'R',W:'U',S:'D',A:'L',D:'R'};
+function keys(sig,cb){addEventListener('keydown',e=>{const k=DIRK[e.key];if(k){e.preventDefault();cb(k)}},{signal:sig})}
+function held(sig){const h={};addEventListener('keydown',e=>{h[e.key]=1;if(e.key.startsWith('Arrow')||e.key==' ')e.preventDefault()},{signal:sig});
+  addEventListener('keyup',e=>h[e.key]=0,{signal:sig});addEventListener('blur',()=>{for(const k in h)h[k]=0},{signal:sig});return h}
+// swipe: fires as soon as finger travels far enough (no waiting for release)
+function swipe(el,sig,cb,repeat){let sx,sy,on=false;
+  el.addEventListener('pointerdown',e=>{sx=e.clientX;sy=e.clientY;on=true},{signal:sig});
+  el.addEventListener('pointermove',e=>{if(!on)return;const dx=e.clientX-sx,dy=e.clientY-sy;if(Math.hypot(dx,dy)<22)return;
+    cb(Math.abs(dx)>Math.abs(dy)?(dx>0?'R':'L'):(dy>0?'D':'U'));if(repeat){sx=e.clientX;sy=e.clientY}else on=false},{signal:sig});
+  for(const t of['pointerup','pointercancel'])el.addEventListener(t,()=>on=false,{signal:sig});
+}
+function burst(arr,x,y,col,n,sp=180){for(let i=0;i<n;i++){const a=Math.random()*6.283,s=30+Math.random()*sp;arr.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,l:.4+Math.random()*.4,col})}}
+function parts(arr,dt,ctx){for(const p of arr){p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=.95;p.vy*=.95;p.l-=dt;ctx.globalAlpha=Math.max(0,p.l*2);ctx.fillStyle=p.col;ctx.fillRect(p.x-2,p.y-2,4,4)}ctx.globalAlpha=1;return arr.filter(p=>p.l>0)}
+
+/* ---------------- SNAKE ---------------- */
+const Snake={name:'Snake',icon:'🐍',desc:'Swipe to steer, eat, and grow',start(sig){
+  const v=canvas(sig),N=20,DV={U:[0,-1],D:[0,1],L:[-1,0],R:[1,0]};
+  let snake,dir,q,food,score,acc,speed,state='ready',pulse=0;
+  const hud=()=>setScore(`Score ${score} · Best ${best('snake')}`);
+  function place(){do{food={x:rnd(N),y:rnd(N)}}while(snake.some(s=>s.x==food.x&&s.y==food.y))}
+  function reset(){snake=[{x:8,y:10},{x:7,y:10},{x:6,y:10}];dir=[1,0];q=[];score=0;acc=0;speed=.13;place();state='play';hud()}
+  function turn(k){if(state!='play')return;const d=DV[k],l=q.length?q[q.length-1]:dir;
+    if((d[0]==-l[0]&&d[1]==-l[1])||(d[0]==l[0]&&d[1]==l[1]))return;if(q.length<3)q.push(d)}
+  swipe(v.c,sig,turn,true);keys(sig,turn);
+  function step(){if(q.length)dir=q.shift();const h={x:snake[0].x+dir[0],y:snake[0].y+dir[1]};
+    const eat=h.x==food.x&&h.y==food.y,body=eat?snake:snake.slice(0,-1);
+    if(h.x<0||h.y<0||h.x>=N||h.y>=N||body.some(s=>s.x==h.x&&s.y==h.y)){state='over';navigator.vibrate&&navigator.vibrate(120);
+      showOverlay(`<h2>Game over</h2><p>Score ${score}<br>Best ${best('snake',score)}</p>`,'Play again',reset);return}
+    snake.unshift(h);if(eat){score++;speed=Math.max(.065,speed-.0025);place();hud()}else snake.pop()}
+  reset();state='ready';
+  showOverlay('<h2>🐍 Snake</h2><p>Swipe anywhere (or use arrow keys) to turn. Eat the red dots, don\'t hit the walls or yourself.</p>','Start',()=>state='play');
+  loop(sig,dt=>{
+    if(state=='play'){acc+=dt;while(acc>=speed&&state=='play'){acc-=speed;step()}}
+    pulse+=dt;const{ctx,w,h}=v;ctx.clearRect(0,0,w,h);
+    const cs=Math.floor(Math.min(w,h)*.94/N),bs=cs*N,ox=Math.round((w-bs)/2),oy=Math.round((h-bs)/2);
+    ctx.fillStyle='#161a2e';rr(ctx,ox-5,oy-5,bs+10,bs+10,12);ctx.fill();
+    ctx.fillStyle='#1c2139';for(let i=0;i<N;i++)for(let j=0;j<N;j++)if((i+j)%2)ctx.fillRect(ox+i*cs,oy+j*cs,cs,cs);
+    ctx.fillStyle='#ff5d73';ctx.beginPath();ctx.arc(ox+(food.x+.5)*cs,oy+(food.y+.5)*cs,cs*(.34+.05*Math.sin(pulse*6)),0,7);ctx.fill();
+    for(let i=snake.length-1;i>=0;i--){const s=snake[i];ctx.fillStyle=i?`hsl(${150-Math.min(i,30)},70%,${58-Math.min(i,25)*.8}%)`:'#8dffbf';
+      rr(ctx,ox+s.x*cs+1,oy+s.y*cs+1,cs-2,cs-2,cs*.32);ctx.fill()}
+    const hd=snake[0];ctx.fillStyle='#0f1220';for(const sgn of[-1,1]){const ex=ox+(hd.x+.5+dir[0]*.18-dir[1]*.2*sgn)*cs,ey=oy+(hd.y+.5+dir[1]*.18+dir[0]*.2*sgn)*cs;ctx.beginPath();ctx.arc(ex,ey,cs*.09,0,7);ctx.fill()}
+  });
+}};
+
+/* ---------------- BRICK BREAKER ---------------- */
+const Breakout={name:'Brick Breaker',icon:'🧱',desc:'Drag the paddle, smash the bricks',start(sig){
+  const v=canvas(sig),W=400,H=600,COL=['#ff5d73','#ff9f43','#feca57','#7cffb2','#54a0ff','#a29bfe','#ff6bcb','#48dbfb'];
+  let pad,ball,bricks,lives,score,level,state='ready',stuck,fx=[],target=null;
+  const kb=held(sig);
+  const hud=()=>setScore(`Score ${score} · ${'♥'.repeat(Math.max(0,lives))} · Lv ${level}`);
+  function build(){bricks=[];const rows=Math.min(3+level,8);for(let r=0;r<rows;r++)for(let c=0;c<8;c++)
+    bricks.push({x:4+c*49,y:70+r*22,w:45,h:18,col:COL[r%COL.length],hp:level>1&&r<level-1?2:1})}
+  function serve(){stuck=true;ball={x:pad.x,y:pad.y-16,vx:0,vy:0,r:7}}
+  function reset(){level=1;lives=3;score=0;pad={x:W/2,y:560,w:84,h:12};build();serve();state='play';hud()}
+  function launch(){if(state!='play'||!stuck)return;stuck=false;const sp=320+level*20,a=(Math.random()-.5)*.7;ball.vx=sp*Math.sin(a);ball.vy=-sp*Math.cos(a)}
+  v.c.addEventListener('pointerdown',e=>{target=toW(v,W,H,e).x},{signal:sig});
+  v.c.addEventListener('pointermove',e=>{if(e.pointerType=='mouse'||e.buttons)target=toW(v,W,H,e).x},{signal:sig});
+  v.c.addEventListener('pointerup',launch,{signal:sig});
+  addEventListener('keydown',e=>{if(e.key==' '||e.key=='ArrowUp')launch()},{signal:sig});
+  function phys(dt){const b=ball;b.x+=b.vx*dt;b.y+=b.vy*dt;
+    if(b.x<b.r){b.x=b.r;b.vx=Math.abs(b.vx)}if(b.x>W-b.r){b.x=W-b.r;b.vx=-Math.abs(b.vx)}if(b.y<b.r){b.y=b.r;b.vy=Math.abs(b.vy)}
+    if(b.vy>0&&b.y+b.r>=pad.y-pad.h/2&&b.y-b.r<=pad.y+pad.h/2&&Math.abs(b.x-pad.x)<pad.w/2+b.r){
+      const hit=clamp((b.x-pad.x)/(pad.w/2),-1,1),sp=Math.hypot(b.vx,b.vy),a=hit*1.05;b.vx=sp*Math.sin(a);b.vy=-sp*Math.cos(a);b.y=pad.y-pad.h/2-b.r}
+    if(b.y>H+20){lives--;hud();navigator.vibrate&&navigator.vibrate(80);
+      if(lives<=0){state='over';showOverlay(`<h2>Game over</h2><p>Score ${score}<br>Best ${best('breakout',score)}</p>`,'Play again',reset)}else serve();return true}
+    for(const k of bricks){if(k.hp<=0)continue;const cx=clamp(b.x,k.x,k.x+k.w),cy=clamp(b.y,k.y,k.y+k.h),dx=b.x-cx,dy=b.y-cy;
+      if(dx*dx+dy*dy<b.r*b.r){const ox=Math.min(b.x+b.r-k.x,k.x+k.w-b.x+b.r),oy=Math.min(b.y+b.r-k.y,k.y+k.h-b.y+b.r);
+        if(ox<oy)b.vx=b.x<k.x+k.w/2?-Math.abs(b.vx):Math.abs(b.vx);else b.vy=b.y<k.y+k.h/2?-Math.abs(b.vy):Math.abs(b.vy);
+        k.hp--;score+=10;b.vx*=1.004;b.vy*=1.004;if(k.hp<=0)burst(fx,k.x+k.w/2,k.y+k.h/2,k.col,12);hud();
+        if(bricks.every(q=>q.hp<=0)){level++;build();serve();hud();return true}break}}
+    return false}
+  reset();state='ready';
+  showOverlay('<h2>🧱 Brick Breaker</h2><p>Drag anywhere to move the paddle. Lift your finger (or press Space) to launch the ball.</p>','Start',()=>state='play');
+  loop(sig,dt=>{
+    if(state=='play'){
+      if(kb.ArrowLeft||kb.a){target=null;pad.x-=520*dt}if(kb.ArrowRight||kb.d){target=null;pad.x+=520*dt}
+      if(target!=null)pad.x+=(target-pad.x)*Math.min(1,dt*28);pad.x=clamp(pad.x,pad.w/2,W-pad.w/2);
+      if(stuck){ball.x=pad.x;ball.y=pad.y-pad.h/2-ball.r-1}
+      else{const n=Math.ceil(Math.hypot(ball.vx,ball.vy)*dt/3);for(let i=0;i<n;i++)if(phys(dt/n))break}
+    }
+    const{ctx}=v;beginW(v,W,H,'#141933');
+    for(const k of bricks){if(k.hp<=0)continue;ctx.fillStyle=k.col;rr(ctx,k.x,k.y,k.w,k.h,5);ctx.fill();
+      if(k.hp>1){ctx.strokeStyle='#fff';ctx.lineWidth=2;rr(ctx,k.x+2,k.y+2,k.w-4,k.h-4,4);ctx.stroke()}
+      ctx.fillStyle='rgba(255,255,255,.25)';ctx.fillRect(k.x+4,k.y+3,k.w-8,3)}
+    const g=ctx.createLinearGradient(0,pad.y-6,0,pad.y+6);g.addColorStop(0,'#c3cbff');g.addColorStop(1,'#5b6cff');
+    ctx.fillStyle=g;rr(ctx,pad.x-pad.w/2,pad.y-pad.h/2,pad.w,pad.h,6);ctx.fill();
+    ctx.fillStyle='#fff';ctx.shadowColor='#9fb0ff';ctx.shadowBlur=12;ctx.beginPath();ctx.arc(ball.x,ball.y,ball.r,0,7);ctx.fill();ctx.shadowBlur=0;
+    fx=parts(fx,dt,ctx);
+    if(stuck&&state=='play'){ctx.fillStyle='rgba(255,255,255,.6)';ctx.font='16px system-ui';ctx.textAlign='center';ctx.fillText('Release / Space to launch',W/2,H/2+60)}
+    ctx.restore();
+  });
+}};
+
+/* ---------------- TILE MERGE (2048-style) ---------------- */
+const Merge={name:'Tile Merge',icon:'🔢',desc:'Swipe to merge numbers — reach 2048',start(sig){
+  const v=canvas(sig),DV={U:[0,-1],D:[0,1],L:[-1,0],R:[1,0]};
+  let tiles,score,anim=2,won,state='play';
+  const hud=()=>setScore(`Score ${score} · Best ${best('merge')}`);
+  const live=()=>tiles.filter(t=>!t.dead);
+  function add(){const e=[];for(let y=0;y<4;y++)for(let x=0;x<4;x++)if(!live().some(t=>t.x==x&&t.y==y))e.push([x,y]);
+    if(!e.length)return;const[x,y]=e[rnd(e.length)];tiles.push({x,y,px:x,py:y,v:Math.random()<.9?2:4,born:1,pop:0})}
+  function reset(){tiles=[];score=0;won=false;add();add();anim=1;state='play';hud()}
+  function canMove(){const L=live();if(L.length<16)return true;const g={};L.forEach(t=>g[t.x+','+t.y]=t.v);
+    for(let y=0;y<4;y++)for(let x=0;x<4;x++){const c=g[x+','+y];if(g[(x+1)+','+y]===c||g[x+','+(y+1)]===c)return true}return false}
+  function move(k){if(state!='play')return;const[dx,dy]=DV[k];tiles=live();tiles.forEach(t=>{t.px=t.x;t.py=t.y;t.born=0;t.pop=0});
+    const g=[0,1,2,3].map(()=>[null,null,null,null]);tiles.forEach(t=>g[t.y][t.x]=t);
+    const xs=[0,1,2,3],ys=[0,1,2,3];if(dx==1)xs.reverse();if(dy==1)ys.reverse();
+    const merged=new Set();let moved=false,hitWin=false;
+    for(const y of ys)for(const x of xs){const t=g[y][x];if(!t)continue;let nx=x,ny=y,into=null;
+      for(;;){const tx=nx+dx,ty=ny+dy;if(tx<0||ty<0||tx>3||ty>3)break;const o=g[ty][tx];if(!o){nx=tx;ny=ty;continue}
+        if(o.v==t.v&&!merged.has(o))into=o;break}
+      g[y][x]=null;
+      if(into){t.x=into.x;t.y=into.y;t.dead=true;into.v*=2;into.pop=1;merged.add(into);score+=into.v;moved=true;if(into.v==2048&&!won){won=true;hitWin=true}}
+      else{g[ny][nx]=t;if(nx!=x||ny!=y){t.x=nx;t.y=ny;moved=true}}}
+    if(!moved)return;add();anim=0;best('merge',score);hud();
+    if(hitWin){state='pause';setTimeout(()=>showOverlay(`<h2>🎉 2048!</h2><p>You made it. Score ${score}</p>`,'Keep going',()=>state='play'),350)}
+    else if(!canMove()){state='over';setTimeout(()=>showOverlay(`<h2>No moves left</h2><p>Score ${score}<br>Best ${best('merge',score)}</p>`,'Play again',reset),450)}}
+  swipe(v.c,sig,move,false);keys(sig,move);
+  const color=val=>{const i=Math.log2(val);return i>11?'#2d3436':`hsl(${(195+i*27)%360},${62+i*2}%,${76-i*3.2}%)`};
+  reset();
+  loop(sig,dt=>{anim=Math.min(2,anim+dt/.1);
+    const{ctx,w,h}=v;ctx.clearRect(0,0,w,h);
+    const S=Math.min(w,h,540)*.94,gap=S*.03,cs=(S-gap*5)/4,ox=(w-S)/2,oy=(h-S)/2;
+    ctx.fillStyle='#262c4a';rr(ctx,ox,oy,S,S,S*.035);ctx.fill();
+    ctx.fillStyle='#323a60';for(let y=0;y<4;y++)for(let x=0;x<4;x++){rr(ctx,ox+gap+x*(cs+gap),oy+gap+y*(cs+gap),cs,cs,cs*.1);ctx.fill()}
+    const e=1-Math.pow(1-Math.min(1,anim),3),p=Math.max(0,anim-1);
+    const order=[...tiles.filter(t=>t.dead),...live()];
+    for(const t of order){if(t.dead&&anim>=1)continue;
+      let sc=1;if(t.born)sc=anim<1?0:1-Math.pow(1-p,3);else if(t.pop&&anim>=1)sc=1+.13*Math.sin(Math.PI*p);
+      if(sc<=0)continue;
+      const gx=t.px+(t.x-t.px)*e,gy=t.py+(t.y-t.py)*e,cx=ox+gap+gx*(cs+gap)+cs/2,cy=oy+gap+gy*(cs+gap)+cs/2,s=cs*sc;
+      const val=t.dead?t.v:t.pop&&anim<1?t.v/2:t.v;
+      ctx.fillStyle=color(val);rr(ctx,cx-s/2,cy-s/2,s,s,s*.1);ctx.fill();
+      ctx.fillStyle=Math.log2(val)<=3?'#1d2240':'#fff';ctx.font=`700 ${s*(val<100?.46:val<1000?.38:.3)}px system-ui,sans-serif`;
+      ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(val,cx,cy+s*.02)}
+  });
+}};
+
+/* ---------------- STAR DEFENDER (shooter) ---------------- */
+const Shooter={name:'Star Defender',icon:'🚀',desc:'Drag to fly — your ship fires automatically',start(sig){
+  const v=canvas(sig),W=400,H=600,kb=held(sig);
+  let ship,bul,en,eb,fx=[],score,lives,t,spawn,fire,inv,kills,state='ready',drag=null;
+  const stars=Array.from({length:90},()=>({x:Math.random()*W,y:Math.random()*H,s:Math.random()*1.8+.4}));
+  const hud=()=>setScore(`Score ${score} · ${'♥'.repeat(Math.max(0,lives))}`);
+  function reset(){ship={x:W/2,y:H-80};bul=[];en=[];eb=[];score=0;lives=3;t=0;spawn=1;fire=0;inv=0;kills=0;state='play';hud()}
+  v.c.addEventListener('pointerdown',e=>{const p=toW(v,W,H,e);drag={px:p.x,py:p.y,sx:ship.x,sy:ship.y};try{v.c.setPointerCapture(e.pointerId)}catch(_){}},{signal:sig});
+  v.c.addEventListener('pointermove',e=>{const p=toW(v,W,H,e);if(drag){ship.x=clamp(drag.sx+(p.x-drag.px)*1.25,18,W-18);ship.y=clamp(drag.sy+(p.y-drag.py)*1.25,40,H-24)}
+    else if(e.pointerType=='mouse'){ship.x=p.x;ship.y=p.y}},{signal:sig});
+  for(const ty of['pointerup','pointercancel'])v.c.addEventListener(ty,()=>drag=null,{signal:sig});
+  function hit(){lives--;inv=1.6;burst(fx,ship.x,ship.y,'#7cffb2',26);navigator.vibrate&&navigator.vibrate(90);hud();
+    if(lives<=0){state='over';setTimeout(()=>showOverlay(`<h2>Ship destroyed</h2><p>Score ${score}<br>Best ${best('shooter',score)}</p>`,'Play again',reset),700)}}
+  function update(dt){t+=dt;const sp=330*dt;
+    if(kb.ArrowLeft||kb.a)ship.x-=sp;if(kb.ArrowRight||kb.d)ship.x+=sp;if(kb.ArrowUp||kb.w)ship.y-=sp;if(kb.ArrowDown||kb.s)ship.y+=sp;
+    ship.x=clamp(ship.x,18,W-18);ship.y=clamp(ship.y,40,H-24);inv-=dt;fire-=dt;
+    if(fire<=0){fire=.15;const L=Math.min(3,1+Math.floor(kills/15));bul.push({x:ship.x,y:ship.y-20,vx:0});
+      if(L>=2)bul.push({x:ship.x-10,y:ship.y-12,vx:-40},{x:ship.x+10,y:ship.y-12,vx:40});
+      if(L>=3)bul.push({x:ship.x-14,y:ship.y-8,vx:-170},{x:ship.x+14,y:ship.y-8,vx:170})}
+    for(const b of bul){b.y-=640*dt;b.x+=b.vx*dt}
+    spawn-=dt;if(spawn<=0){const d=Math.min(1,t/90),r=Math.random();spawn=Math.max(.28,1-t*.01);
+      if(t>20&&r<.15+.15*d)en.push({k:2,x:30+Math.random()*(W-60),y:-30,vy:45+d*30,r:20,hp:5,sc:50,col:'#ff9f43',ft:1+Math.random()});
+      else if(r<.55)en.push({k:1,x0:60+Math.random()*(W-120),x:0,y:-20,vy:90+d*80,r:13,hp:1,sc:20,col:'#ff6bcb',ph:Math.random()*6,ft:1e9});
+      else en.push({k:0,x:20+Math.random()*(W-40),y:-20,vy:110+d*110,r:14,hp:1,sc:10,col:'#54a0ff',ft:t>40?1.5+Math.random()*2:1e9})}
+    for(const e of en){e.y+=e.vy*dt;if(e.k==1){e.ph+=dt*3;e.x=e.x0+Math.sin(e.ph)*60}
+      e.ft-=dt;if(e.ft<=0&&e.y<ship.y-60&&e.y>0){e.ft=1.6+Math.random()*1.5;const a=Math.atan2(ship.y-e.y,ship.x-e.x);eb.push({x:e.x,y:e.y,vx:Math.cos(a)*190,vy:Math.sin(a)*190})}
+      for(const b of bul)if(!b.hit&&(b.x-e.x)**2+(b.y-e.y)**2<(e.r+4)**2){b.hit=1;e.hp--;e.flash=.07;
+        if(e.hp<=0){e.dead=1;score+=e.sc;kills++;burst(fx,e.x,e.y,e.col,e.k==2?30:14);hud()}break}
+      if(!e.dead&&inv<=0&&state=='play'&&(ship.x-e.x)**2+(ship.y-e.y)**2<(e.r+11)**2){e.dead=1;burst(fx,e.x,e.y,e.col,14);hit()}
+      if(e.flash>0)e.flash-=dt}
+    for(const b of eb){b.x+=b.vx*dt;b.y+=b.vy*dt;if(inv<=0&&state=='play'&&(b.x-ship.x)**2+(b.y-ship.y)**2<13*13){b.dead=1;hit()}}
+    bul=bul.filter(b=>!b.hit&&b.y>-20&&b.x>-20&&b.x<W+20);en=en.filter(e=>!e.dead&&e.y<H+40);eb=eb.filter(b=>!b.dead&&b.y<H+10&&b.y>-10&&b.x>-10&&b.x<W+10)}
+  function poly(ctx,x,y,r,n,rot){ctx.beginPath();for(let i=0;i<n;i++){const a=rot+i*6.283/n;ctx.lineTo(x+Math.cos(a)*r,y+Math.sin(a)*r)}ctx.closePath()}
+  reset();state='ready';
+  showOverlay('<h2>🚀 Star Defender</h2><p>Put a finger anywhere and drag to fly (or use arrow keys). Your ship shoots by itself. Firepower grows as you score.</p>','Start',()=>state='play');
+  loop(sig,dt=>{if(state=='play')update(dt);
+    const{ctx}=v;beginW(v,W,H,'#070a18');
+    ctx.fillStyle='#fff';for(const s of stars){s.y+=s.s*45*dt;if(s.y>H){s.y=0;s.x=Math.random()*W}ctx.globalAlpha=.3+s.s*.3;ctx.fillRect(s.x,s.y,s.s,s.s)}ctx.globalAlpha=1;
+    ctx.fillStyle='#ffe66d';for(const b of bul)ctx.fillRect(b.x-1.5,b.y-7,3,12);
+    ctx.fillStyle='#ff5d73';for(const b of eb){ctx.beginPath();ctx.arc(b.x,b.y,4.5,0,7);ctx.fill()}
+    for(const e of en){ctx.fillStyle=e.flash>0?'#fff':e.col;
+      if(e.k==0)poly(ctx,e.x,e.y,e.r,4,Math.PI/4+t);else if(e.k==1)poly(ctx,e.x,e.y,e.r,3,Math.PI/2);else poly(ctx,e.x,e.y,e.r,6,t*.5);ctx.fill();
+      ctx.fillStyle='rgba(0,0,0,.35)';ctx.beginPath();ctx.arc(e.x,e.y,e.r*.35,0,7);ctx.fill()}
+    if(state!='over'&&!(inv>0&&Math.floor(inv*12)%2)){const{x,y}=ship;
+      ctx.fillStyle='#ff9f43';ctx.beginPath();ctx.moveTo(x-6,y+12);ctx.lineTo(x,y+18+Math.random()*8);ctx.lineTo(x+6,y+12);ctx.fill();
+      ctx.fillStyle='#7cffb2';ctx.beginPath();ctx.moveTo(x,y-20);ctx.lineTo(x+15,y+13);ctx.lineTo(x,y+7);ctx.lineTo(x-15,y+13);ctx.closePath();ctx.fill();
+      ctx.fillStyle='#1d2240';ctx.beginPath();ctx.arc(x,y-3,4,0,7);ctx.fill()}
+    fx=parts(fx,dt,ctx);ctx.restore();
+  });
+}};
+
+/* ---------------- MEMORY MATCH ---------------- */
+const Memory={name:'Memory Match',icon:'🃏',desc:'Tap cards to find all the pairs',start(sig){
+  const icons=['🍎','🚀','🎸','🐙','🌵','⚽','🎲','🦊'],grid=document.createElement('div');grid.className='mem';stage.appendChild(grid);
+  let first,lock,moves,found,t0,timer;
+  function fit(){const r=stage.getBoundingClientRect(),s=Math.min(r.width,r.height,620)*.94;
+    Object.assign(grid.style,{width:s+'px',height:s+'px',left:(r.width-s)/2+'px',top:(r.height-s)/2+'px',fontSize:s/4*.5+'px'})}
+  fit();addEventListener('resize',fit,{signal:sig});
+  const secs=()=>t0?Math.floor((Date.now()-t0)/1000):0;
+  const hud=()=>setScore(`Moves ${moves} · ${secs()}s · Best ${best('memory',null,true)}`);
+  function reset(){first=null;lock=false;moves=0;found=0;t0=0;grid.innerHTML='';
+    const deck=[...icons,...icons];for(let i=deck.length-1;i>0;i--){const j=rnd(i+1);[deck[i],deck[j]]=[deck[j],deck[i]]}
+    for(const ic of deck){const c=document.createElement('div');c.className='mc';c.dataset.ic=ic;c.innerHTML=`<div class="in"><div class="b"></div><div class="f">${ic}</div></div>`;
+      c.addEventListener('click',()=>flip(c));grid.appendChild(c)}hud()}
+  function flip(c){if(lock||c.classList.contains('open'))return;if(!t0)t0=Date.now();c.classList.add('open');
+    if(!first){first=c;return}moves++;const a=first;first=null;
+    if(a.dataset.ic==c.dataset.ic){a.classList.add('done');c.classList.add('done');found++;navigator.vibrate&&navigator.vibrate(30);
+      if(found==8){const b=best('memory',moves,true);clearInterval(timer);timer=null;
+        setTimeout(()=>showOverlay(`<h2>🎉 All pairs found!</h2><p>${moves} moves in ${secs()}s<br>Best ${b} moves</p>`,'Play again',()=>{reset();startTimer()}),500)}}
+    else{lock=true;setTimeout(()=>{a.classList.remove('open');c.classList.remove('open');lock=false},750)}hud()}
+  function startTimer(){clearInterval(timer);timer=setInterval(hud,500)}
+  sig.addEventListener('abort',()=>clearInterval(timer));
+  reset();startTimer();
+}};
+
+/* ---------------- MENU ---------------- */
+const GAMES=[Snake,Breakout,Merge,Shooter,Memory];
+let cleanup=null;
+function launch(g){if(cleanup)cleanup();$('#menu').style.display='none';$('#game').style.display='flex';document.body.style.overflow='hidden';
+  $('#title').textContent=g.icon+' '+g.name;setScore('');hideOverlay();stage.innerHTML='';
+  const ac=new AbortController();cleanup=()=>{ac.abort();stage.innerHTML='';hideOverlay()};g.start(ac.signal)}
+function toMenu(){if(cleanup)cleanup();cleanup=null;$('#game').style.display='none';$('#menu').style.display='block';document.body.style.overflow=''}
+$('#back').onclick=toMenu;
+addEventListener('keydown',e=>{if(e.key=='Escape')toMenu()});
+for(const g of GAMES){const b=document.createElement('button');b.className='tile';b.innerHTML=`<div class="ic">${g.icon}</div><div><b>${g.name}</b><span>${g.desc}</span></div>`;
+  b.onclick=()=>launch(g);$('#list').appendChild(b)}
+document.addEventListener('touchmove',e=>{if(cleanup)e.preventDefault()},{passive:false});
+document.addEventListener('gesturestart',e=>e.preventDefault());
+</script>
