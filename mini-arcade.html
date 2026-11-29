@@ -15,6 +15,19 @@ h1{text-align:center;margin:8px 0 4px;font-size:clamp(30px,6vw,46px);letter-spac
   text-align:left;color:inherit;font:inherit;transition:transform .12s,background .12s}
 .tile:hover{background:#222850}.tile:active{transform:scale(.97)}
 .tile .ic{font-size:42px;line-height:1}.tile b{display:block;font-size:18px;margin-bottom:3px}.tile span{opacity:.65;font-size:14px}
+.tile .bs{margin-top:6px;font-size:13px;color:#a9b4ff;font-variant-numeric:tabular-nums}
+#player{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;margin:0 0 22px}
+#player label{opacity:.7}
+#player select,#player button{font:inherit;font-size:16px;border-radius:10px;border:1px solid #2b3260;background:#1a1f38;color:inherit;padding:9px 12px;max-width:60vw}
+#player button{background:#2b3260;border-color:#3a4280;cursor:pointer}
+#modal{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(8,10,20,.72);backdrop-filter:blur(3px);z-index:10}
+.card input{width:100%;font:inherit;font-size:16px;padding:11px 12px;border-radius:10px;border:1px solid #3a4280;background:#0f1220;color:inherit;margin:0 0 6px;
+  user-select:text;-webkit-user-select:text;outline:none}
+.card input:focus{border-color:#7d8bff}
+.card .err{color:#ff8a9a;font-size:14px;min-height:1.3em;margin:0 0 12px}
+.card .row{display:flex;gap:10px;justify-content:center}
+.card .row button{padding:13px 22px;white-space:nowrap}
+.card button.ghost{background:#2b3260}
 #game{position:fixed;inset:0;display:none;flex-direction:column;background:#0f1220;padding-bottom:env(safe-area-inset-bottom,0px);padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)}
 #bar{display:flex;align-items:center;gap:12px;padding:10px 12px;padding-top:calc(10px + env(safe-area-inset-top,0px));background:#151a30;border-bottom:1px solid #262c52}
 #bar button{background:#2b3260;color:#fff;border:0;border-radius:10px;padding:9px 14px;font-size:16px;cursor:pointer}
@@ -42,8 +55,10 @@ canvas{display:block;touch-action:none}
 <div id="menu">
   <h1>🕹️ Mini Arcade</h1>
   <p class="sub">Pick a game. They all work with touch, mouse, or keyboard.</p>
+  <div id="player"><label for="who">👤 Player</label><select id="who"></select><button id="newp">+ New player</button></div>
   <div class="grid" id="list"></div>
 </div>
+<div id="modal"></div>
 <div id="game">
   <div id="bar"><button id="back">‹ Menu</button><span id="title"></span><span id="score"></span></div>
   <div id="wrap"><div id="stage"></div><div id="overlay"></div></div>
@@ -61,7 +76,16 @@ function showOverlay(html,btn,fn){
 const hideOverlay=()=>overlay.style.display='none';
 const mem={},store={get:k=>{try{return localStorage.getItem(k)}catch(_){return k in mem?mem[k]:null}},
   set:(k,v)=>{mem[k]=String(v);try{localStorage.setItem(k,v)}catch(_){}}};
-function best(key,v,lower){const k='mg_'+key,s=store.get(k),b=s===null?null:+s;
+/* players: list in mg_users, last-used in mg_user, bests in mg_best:<name>:<game> */
+function users(){try{const a=JSON.parse(store.get('mg_users')||'[]');return Array.isArray(a)?a.filter(x=>typeof x=='string'&&x):[]}catch(_){return[]}}
+let user=store.get('mg_user');if(user!==null&&!users().includes(user))user=null;
+const bestKey=(name,game)=>'mg_best:'+encodeURIComponent(name)+':'+game;
+function setUser(name){const list=users(),hit=list.find(u=>u.toLowerCase()==name.toLowerCase());
+  if(hit)name=hit;else{
+    if(!list.length)for(const g of['snake','breakout','merge','shooter','memory']){const old=store.get('mg_'+g);if(old!==null)store.set(bestKey(name,g),old)}
+    list.push(name);store.set('mg_users',JSON.stringify(list))}
+  user=name;store.set('mg_user',name)}
+function best(key,v,lower){const k=user?bestKey(user,key):'mg_'+key,s=store.get(k),b=s===null?null:+s;
   if(v!=null&&(b===null||(lower?v<b:v>b))){store.set(k,v);return v}return b===null?(lower?'—':0):b}
 function rr(c,x,y,w,h,r){r=Math.min(r,w/2,h/2);c.beginPath();c.moveTo(x+r,y);c.arcTo(x+w,y,x+w,y+h,r);c.arcTo(x+w,y+h,x,y+h,r);c.arcTo(x,y+h,x,y,r);c.arcTo(x,y,x+w,y,r);c.closePath()}
 function canvas(sig){
@@ -291,15 +315,49 @@ const Memory={name:'Memory Match',icon:'🃏',desc:'Tap cards to find all the pa
 
 /* ---------------- MENU ---------------- */
 const GAMES=[Snake,Breakout,Merge,Shooter,Memory];
+Snake.key='snake';Breakout.key='breakout';Merge.key='merge';Shooter.key='shooter';Memory.key='memory';
 let cleanup=null;
-function launch(g){if(cleanup)cleanup();$('#menu').style.display='none';$('#game').style.display='flex';document.body.style.overflow='hidden';
+const modal=$('#modal'),modalOpen=()=>modal.style.display=='flex';
+function closeModal(){modal.style.display='none';modal.innerHTML=''}
+// first: no player yet, so the dialog can't be dismissed. then: runs after a name is set
+function askName(first,then){
+  modal.innerHTML=`<div class="card"><h2>${first?'👋 Welcome!':'New player'}</h2>
+    <p>${first?'What should we call you? Your best scores are saved under this name.':'Each player gets their own best scores on this device.'}</p>
+    <input id="nm" maxlength="20" placeholder="Your name" autocomplete="off" autocapitalize="words" enterkeyhint="done" aria-label="Player name">
+    <div class="err" role="alert"></div>
+    <div class="row">${first?'':'<button class="ghost" id="nc">Cancel</button>'}<button id="ok">${first?'Let\'s play':'Add &amp; switch'}</button></div></div>`;
+  modal.style.display='flex';
+  const inp=modal.querySelector('#nm'),err=modal.querySelector('.err');
+  const ok=()=>{const n=inp.value.trim().replace(/\s+/g,' ');
+    if(!n){err.textContent='Please enter a name.';inp.focus();return}
+    setUser(n);closeModal();renderMenu();if(then)then()};
+  modal.querySelector('#ok').onclick=ok;
+  inp.addEventListener('keydown',e=>{if(e.key=='Enter'){e.preventDefault();ok()}});
+  inp.addEventListener('input',()=>err.textContent='');
+  if(!first)modal.querySelector('#nc').onclick=closeModal;
+  setTimeout(()=>inp.focus(),30);
+}
+const tiles=[];
+function renderMenu(){
+  const sel=$('#who');sel.innerHTML='';
+  for(const u of users())sel.add(new Option(u,u,false,u===user));
+  $('#player').style.visibility=user?'visible':'hidden';
+  for(const{g,el}of tiles){const b=best(g.key,null,g===Memory);
+    el.textContent=user?`🏆 ${user}'s best: ${g===Memory?(b==='—'?'—':b+' moves'):b}`:''}
+}
+$('#who').onchange=e=>{setUser(e.target.value);renderMenu()};
+$('#newp').onclick=()=>askName(false);
+function launch(g){if(!user){askName(true,()=>launch(g));return}
+  if(cleanup)cleanup();$('#menu').style.display='none';$('#game').style.display='flex';document.body.style.overflow='hidden';
   $('#title').textContent=g.icon+' '+g.name;setScore('');hideOverlay();stage.innerHTML='';
   const ac=new AbortController();cleanup=()=>{ac.abort();stage.innerHTML='';hideOverlay()};g.start(ac.signal)}
-function toMenu(){if(cleanup)cleanup();cleanup=null;$('#game').style.display='none';$('#menu').style.display='block';document.body.style.overflow=''}
+function toMenu(){if(cleanup)cleanup();cleanup=null;$('#game').style.display='none';$('#menu').style.display='block';document.body.style.overflow='';renderMenu()}
 $('#back').onclick=toMenu;
-addEventListener('keydown',e=>{if(e.key=='Escape')toMenu()});
-for(const g of GAMES){const b=document.createElement('button');b.className='tile';b.innerHTML=`<div class="ic">${g.icon}</div><div><b>${g.name}</b><span>${g.desc}</span></div>`;
-  b.onclick=()=>launch(g);$('#list').appendChild(b)}
+addEventListener('keydown',e=>{if(e.key!='Escape')return;if(modalOpen()){if(user)closeModal();return}toMenu()});
+for(const g of GAMES){const b=document.createElement('button');b.className='tile';b.innerHTML=`<div class="ic">${g.icon}</div><div><b>${g.name}</b><span>${g.desc}</span><div class="bs"></div></div>`;
+  b.onclick=()=>launch(g);$('#list').appendChild(b);tiles.push({g,el:b.querySelector('.bs')})}
+renderMenu();
+if(!user)askName(true);
 document.addEventListener('touchmove',e=>{if(cleanup)e.preventDefault()},{passive:false});
 document.addEventListener('gesturestart',e=>e.preventDefault());
 </script>
