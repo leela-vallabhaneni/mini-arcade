@@ -327,7 +327,7 @@ const GAMES=[Snake,Breakout,Merge,Shooter,Memory];
 Snake.key='snake';Breakout.key='breakout';Merge.key='merge';Shooter.key='shooter';Memory.key='memory';
 let cleanup=null;
 const modal=$('#modal'),modalOpen=()=>modal.style.display=='flex';
-function closeModal(){modal.style.display='none';modal.innerHTML='';modal.onclick=null}
+function closeModal(){modal.style.display='none';modal.innerHTML='';modal.onclick=null;setTimeout(applyUpdate,0)}
 // first: no player yet, so the dialog can't be dismissed. then: runs after a name is set
 function askName(first,then){
   modal.innerHTML=`<div class="card"><h2>${first?'👋 Welcome!':'New player'}</h2>
@@ -376,13 +376,32 @@ function launch(g){if(!user){askName(true,()=>launch(g));return}
   if(cleanup)cleanup();$('#menu').style.display='none';$('#game').style.display='flex';document.body.style.overflow='hidden';
   $('#title').textContent=g.icon+' '+g.name;setScore('');hideOverlay();stage.innerHTML='';
   const ac=new AbortController();cleanup=()=>{ac.abort();stage.innerHTML='';hideOverlay()};g.start(ac.signal)}
-function toMenu(){if(cleanup)cleanup();cleanup=null;$('#game').style.display='none';$('#menu').style.display='block';document.body.style.overflow='';renderMenu()}
+function toMenu(){if(cleanup)cleanup();cleanup=null;$('#game').style.display='none';$('#menu').style.display='block';document.body.style.overflow='';renderMenu();applyUpdate()}
 $('#back').onclick=toMenu;
 addEventListener('keydown',e=>{if(e.key!='Escape')return;if(modalOpen()){if(user)closeModal();return}toMenu()});
 for(const g of GAMES){const b=document.createElement('button');b.className='tile';b.innerHTML=`<div class="ic">${g.icon}</div><div><b>${g.name}</b><span>${g.desc}</span><div class="bs"></div></div>`;
   b.onclick=()=>launch(g);$('#list').appendChild(b);tiles.push({g,el:b.querySelector('.bs')})}
 renderMenu();
 if(!user)askName(true);
+
+/* ---------------- UPDATE CHECK ---------------- */
+// GitHub Pages lets browsers reuse a cached copy for 10 min, and home-screen apps can resume an old page.
+// On open / return to the app, fetch a fresh copy; if this page's code differs, reload (never mid-game).
+const SELF=[document.querySelector('style').textContent,document.currentScript.textContent];
+let updateReady=false;
+async function checkUpdate(){
+  if(updateReady||!/^https?:$/.test(location.protocol))return;
+  try{const r=await fetch(location.href.split('#')[0],{cache:'reload'});if(!r.ok)return;
+    const html=(await r.text()).replace(/\r\n?/g,'\n');
+    if(SELF.every(s=>html.includes(s)))return;
+    const last=+(sessionStorage.getItem('mg_reload')||0);if(Date.now()-last<60000)return; // loop guard
+    updateReady=true;applyUpdate()}catch(_){}
+}
+function applyUpdate(){if(!updateReady||cleanup||modalOpen())return;
+  try{sessionStorage.setItem('mg_reload',Date.now())}catch(_){}location.reload()}
+checkUpdate();
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState=='visible')checkUpdate()});
+addEventListener('pageshow',e=>{if(e.persisted)checkUpdate()});
 document.addEventListener('touchmove',e=>{if(cleanup)e.preventDefault()},{passive:false});
 document.addEventListener('gesturestart',e=>e.preventDefault());
 </script>
